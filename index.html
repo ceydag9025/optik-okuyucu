@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <meta name="description" content="Kamera ile optik form okuma ve değerlendirme PWA uygulaması">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <title>Optik Okuyucu</title>
+</head>
+<body>
+  <!-- Masaüstünde yalnızca öğretmenin verdiği standart form gösterilir. -->
+  <section id="desktopOnly" class="desktop-only" aria-labelledby="desktopTitle">
+    <div class="desktop-card">
+      <div class="brand-mark large">OO</div>
+      <h1 id="desktopTitle">Optik Form Yazdırma</h1>
+      <p>Diğer işlemlerin yapılabilmesi için uygulamanın mobil cihazdan açılması gerekir.</p>
+      <p class="muted">Standart formu %100 ölçekte yazdırın. Sayfaya sığdırma seçeneğini kapatın.</p>
+      <div id="formMissing" class="notice warning" hidden>
+        Öğretmenin verdiği <strong>form.html</strong> dosyasını bu klasöre ekleyin.
+      </div>
+      <iframe id="formFrame" title="Standart optik form" src="form.html"></iframe>
+      <button id="printFormButton" class="button primary" type="button">Formu yazdır</button>
+    </div>
+  </section>
+
+  <!-- Mobil PWA -->
+  <main id="mobileApp" class="mobile-app">
+    <header class="topbar">
+      <div class="brand-mark">OO</div>
+      <div class="brand-copy"><h1>Optik Okuyucu</h1><span>Optik form değerlendirme</span></div>
+      <span id="connectionState" class="connection-pill">Hazırlanıyor</span>
+    </header>
+
+    <section id="setupPanel" class="panel setup-panel" hidden>
+      <div class="section-heading"><div><p class="eyebrow">İLK KULLANIM</p><h2>Öğrenci kaydını tamamla</h2></div></div>
+      <p class="muted">Ödev gereği kendi öğrenci numaran ve adın da başlangıç kayıtlarında bulunmalı.</p>
+      <form id="setupForm" class="stack">
+        <label>9 haneli öğrenci numaran<input id="ownStudentNo" inputmode="numeric" maxlength="9" pattern="[0-9]{9}" placeholder="Örn. 234442012" required></label>
+        <label>Adın ve soyadın<input id="ownStudentName" autocomplete="name" placeholder="Ad Soyad" required></label>
+        <button class="button primary" type="submit">Kaydı oluştur</button>
+      </form>
+    </section>
+
+    <nav class="tabs" aria-label="Ana sekmeler">
+      <button class="tab active" data-tab="key" type="button"><span>⌑</span>Anahtar</button>
+      <button class="tab" data-tab="scan" type="button"><span>▣</span>Öğrenci Tarama</button>
+      <button class="tab" data-tab="results" type="button"><span>▤</span>Sonuçlar</button>
+    </nav>
+
+    <section id="keyTab" class="tab-panel active">
+      <div class="section-heading"><div><p class="eyebrow">CEVAP ANAHTARI</p><h2>Anahtarı okut</h2></div><span id="keyState" class="state-pill muted-pill">Henüz kaydedilmedi</span></div>
+      <div class="panel camera-panel">
+        <div class="camera-frame">
+          <video id="cameraVideo" autoplay muted playsinline></video>
+          <div class="camera-overlay"><span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span><span class="scan-line"></span></div>
+          <div id="cameraPlaceholder" class="camera-placeholder"><div class="camera-symbol">▣</div><strong>Kamera hazır değil</strong><span>Kamerayı başlatınca formu otomatik arayacağız.</span></div>
+        </div>
+        <canvas id="workCanvas" hidden></canvas>
+        <div class="camera-actions">
+          <button id="cameraStart" class="button primary" type="button">Kamerayı başlat</button>
+          <button id="cameraStop" class="button secondary" type="button" disabled>Durdur</button>
+          <button id="torchButton" class="button icon-button" type="button" disabled aria-label="Feneri aç veya kapat" title="Fener">☼</button>
+        </div>
+        <div class="scan-status"><span id="scanStatusDot" class="status-dot"></span><span id="scanStatusText">Kamera kapalı.</span></div>
+        <div id="verificationProgress" class="verification" hidden><span class="verify-check">✓</span><span id="verificationText">1/3</span></div>
+      </div>
+      <div class="panel settings-panel">
+        <label class="toggle-row"><span><strong>Üç aşamalı doğrulama</strong><small>Her form üç ayrı kamera görüntüsünde aynı okunmalı.</small></span><input id="threeStepToggle" type="checkbox" checked><i class="toggle-ui"></i></label>
+        <div class="divider"></div>
+        <div class="inline-between"><div><strong>Kaydedilen anahtar</strong><small id="keySummary">Henüz cevap anahtarı yok.</small><div id="keyPreview" class="key-preview" hidden></div></div><button id="deleteKeyButton" class="button danger-outline" type="button" disabled>Anahtarı sil</button></div>
+      </div>
+      <div class="notice info"><strong>Hatırlatma:</strong> Cevap anahtarı formundaki öğrenci numarası <code>000000000</code> olmalıdır.</div>
+    </section>
+
+    <section id="scanTab" class="tab-panel">
+      <div class="section-heading"><div><p class="eyebrow">OPTİK OKUMA</p><h2>Öğrenci formunu okut</h2></div></div>
+      <div id="noKeyWarning" class="notice danger" hidden><strong>Cevap anahtarı gerekli.</strong><p>Öğrenci formu okutulmadan önce Anahtar sekmesinden cevap anahtarını kaydetmelisin.</p></div>
+      <div class="panel">
+        <p class="muted">Cevap anahtarı kaydedildikten sonra kamerayı başlat. Formu dört köşe işareti görünecek şekilde kameraya tut. Okuma otomatik yapılır.</p>
+        <div class="inline-between"><span class="muted">Aktif doğrulama</span><strong id="scanVerificationMode">3 görüntü</strong></div>
+        <button id="goToKeyButton" class="button secondary full" type="button">Anahtar sekmesine git</button>
+      </div>
+      <div id="latestResult" class="panel latest-result" hidden></div>
+    </section>
+
+    <section id="resultsTab" class="tab-panel">
+      <div class="section-heading"><div><p class="eyebrow">KAYITLAR</p><h2>Sınav sonuçları</h2></div><span id="resultCount" class="count-pill">0 kayıt</span></div>
+      <div class="results-actions"><button id="exportCsvButton" class="button primary" type="button" disabled>CSV dışa aktar</button><button id="deleteResultsButton" class="button danger-outline" type="button" disabled>Sonuçları sil</button></div>
+      <div id="emptyResults" class="empty-state"><div class="empty-icon">▤</div><strong>Henüz sonuç yok</strong><p>Okutulan öğrenci formları burada listelenecek.</p></div>
+      <div id="resultsList" class="results-list"></div>
+    </section>
+
+    <footer class="app-footer">Veriler bu cihazda saklanır. İlk kamera kullanımı için internet bağlantısı gerekebilir.</footer>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <dialog id="keyMissingDialog" class="key-missing-dialog">
+    <div><strong>Cevap anahtarı kaydedilmedi!</strong><p>Öğrenci formunu okutabilmek için önce Anahtar sekmesinden cevap anahtarını okutmalısın.</p><button id="closeKeyMissing" class="button secondary" type="button">Tamam</button></div>
+  </dialog>
+  <dialog id="nameDialog" class="name-dialog">
+    <form id="nameForm" method="dialog" class="stack">
+      <p class="eyebrow">YENİ ÖĞRENCİ</p><h2>Öğrencinin adını gir</h2>
+      <p id="unknownNumberText" class="muted"></p>
+      <label>Adı ve soyadı<input id="manualStudentName" autocomplete="name" required placeholder="Ad Soyad"></label>
+      <div class="dialog-actions"><button id="cancelNameButton" class="button secondary" type="button">Vazgeç</button><button class="button primary" type="submit">Kaydet ve değerlendir</button></div>
+    </form>
+  </dialog>
+
+  <script src="https://docs.opencv.org/4.x/opencv.js" async></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
