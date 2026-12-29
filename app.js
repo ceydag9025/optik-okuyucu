@@ -253,8 +253,7 @@ $('exportCsvButton').addEventListener('click',()=>{
     new Date(r.date).toLocaleString('tr-TR'),
     r.details.map(d=>`${d.question}:${d.selected.length?d.selected.map(n=>LETTERS[n]).join('+'):'Boş'} (${d.type})`).join(' | ')
   ]);
-  const csv = '﻿' + [headers,...rows].map(row=>row.map(csvCell).join(';')).join('
-');
+  const csv = '\ufeff' + [headers,...rows].map(row=>row.map(csvCell).join(';')).join('\r\n');
   const blob = new Blob([csv],{type:'text/csv;charset=utf-8;'});
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a'); link.href=url; link.download=`optik-sonuclari-${new Date().toISOString().slice(0,10)}.csv`;

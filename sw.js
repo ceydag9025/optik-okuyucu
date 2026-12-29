@@ -1,4 +1,4 @@
-const CACHE_NAME = 'optik-okuyucu-v3';
+const CACHE_NAME = 'optik-okuyucu-v4';
 const APP_FILES = [
   './', './index.html', './style.css', './app.js', './scanner.js',
   './form-layout.js', './form.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'

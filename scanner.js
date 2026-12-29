@@ -87,7 +87,7 @@ export class OpticalScanner {
   loop = () => {
     if (!this.running) return;
     const now = performance.now();
-    if (!this.busy && now - this.lastFrameAt > 380 && this.video.readyState >= 2) {
+    if (!this.busy && now - this.lastFrameAt > 350 && this.video.readyState >= 2) {
       this.lastFrameAt = now;
       this.busy = true;
       try {
@@ -125,7 +125,7 @@ export class OpticalScanner {
       cv.cvtColor(source, gray, cv.COLOR_RGBA2GRAY);
       cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
 
-      // Otsu ile ikili görüntü; parlama varsa adaptiveThreshold ile desteklenir.
+      // 1) Otsu eşikleme ile bağlı bileşen analizi
       cv.threshold(blurred, binary, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
       cv.connectedComponentsWithStats(binary, labels, stats, centroids, 8, cv.CV_32S);
 
@@ -133,8 +133,9 @@ export class OpticalScanner {
       let circle = found.find(m => m.kind === 'circle');
       let squares = found.filter(m => m.kind === 'square');
 
+      // 2) Yetersiz ışık/parlama varsa Adaptive Threshold yedeklemesi
       if (!circle || squares.length < 3) {
-        const blockSize = Math.max(21, (Math.round(Math.min(width, height) * 0.04) | 1));
+        const blockSize = Math.max(21, (Math.round(Math.min(width, height) * 0.045) | 1));
         cv.adaptiveThreshold(blurred, binary, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, blockSize, 10);
         cv.connectedComponentsWithStats(binary, labels, stats, centroids, 8, cv.CV_32S);
         found = this.findMarkersFromComponents(cv, binary, stats, centroids, width, height);
@@ -143,7 +144,10 @@ export class OpticalScanner {
       }
 
       if (!circle || squares.length < 3) {
-        return { status: 'search', message: 'Üç siyah kare ve sağ alttaki daireyi kadraja al.' };
+        return {
+          status: 'search',
+          message: `İşaretler aranıyor… (Kare: ${squares.length}/3, Daire: ${circle ? 1 : 0}/1)`
+        };
       }
 
       const ordered = this.orderMarkers(circle, squares);
@@ -177,8 +181,8 @@ export class OpticalScanner {
 
   findMarkersFromComponents(cv, binary, stats, centroids, width, height) {
     const minSide = Math.min(width, height) * 0.02;
-    const minArea = minSide * minSide * 0.45;
-    const maxArea = width * height * 0.05;
+    const minArea = minSide * minSide * 0.4;
+    const maxArea = width * height * 0.055;
     const candidates = [];
 
     const numLabels = stats.rows;
@@ -194,9 +198,10 @@ export class OpticalScanner {
       if (left <= 1 || top <= 1 || left + w >= width - 1 || top + h >= height - 1) continue;
 
       const aspect = w / Math.max(1, h);
-      if (Math.abs(aspect - 1) > 0.32) continue;
+      if (Math.abs(aspect - 1) > 0.35) continue;
 
       const fillFactor = area / Math.max(1, w * h);
+      // İçi boş kalın siyah kare/daire çerçeveleri
       if (fillFactor < 0.14 || fillFactor > 0.85) continue;
 
       const cx = centroids.doubleAt(i, 0);
@@ -218,7 +223,9 @@ export class OpticalScanner {
           let bestIdx = 0;
           let bestArea = 0;
           for (let c = 0; c < contours.size(); c++) {
-            const ca = cv.contourArea(contours.get(c));
+            const cntTmp = contours.get(c);
+            const ca = cv.contourArea(cntTmp);
+            cntTmp.delete();
             if (ca > bestArea) { bestArea = ca; bestIdx = c; }
           }
           const cnt = contours.get(bestIdx);
@@ -231,7 +238,7 @@ export class OpticalScanner {
             kind = 'circle';
           } else if (approx.rows === 4 && cv.isContourConvex(approx)) {
             kind = 'square';
-          } else if (circularity > 0.65) {
+          } else if (circularity > 0.66) {
             kind = 'circle';
           } else {
             kind = 'square';
@@ -264,6 +271,7 @@ export class OpticalScanner {
   orderMarkers(circle, squares) {
     if (FORM_LAYOUT.circleCorner !== 'bottom-right' || squares.length < 3) return null;
 
+    // Daire (BR) ile çapraz olan kare TL'dir.
     const topLeft = [...squares].sort((a, b) =>
       Math.hypot(circle.x - b.x, circle.y - b.y) - Math.hypot(circle.x - a.x, circle.y - a.y)
     )[0];
@@ -271,6 +279,8 @@ export class OpticalScanner {
     const remaining = squares.filter(p => p !== topLeft);
     if (remaining.length !== 2) return null;
 
+    // İstenen tutuşta (formun üst kenarı kameranın soluna bakar):
+    // TL -> TR yaklaşık yukarı (-y), TL -> BL yaklaşık sağa (+x).
     const trScore = p => -(p.y - topLeft.y) - 0.5 * Math.abs(p.x - topLeft.x);
     const topRight = [...remaining].sort((a, b) => trScore(b) - trScore(a))[0];
     const bottomLeft = remaining.find(p => p !== topRight);
@@ -280,11 +290,11 @@ export class OpticalScanner {
     const dxLeft = bottomLeft.x - topLeft.x;
     const dyLeft = bottomLeft.y - topLeft.y;
 
-    const topEdgeCorrect = dyTop < -6 && Math.abs(dyTop) > Math.abs(dxTop) * 0.45;
-    const sideEdgeCorrect = dxLeft > 6 && dxLeft > Math.abs(dyLeft) * 0.45;
+    const topEdgeCorrect = dyTop < -6 && Math.abs(dyTop) > Math.abs(dxTop) * 0.4;
+    const sideEdgeCorrect = dxLeft > 6 && dxLeft > Math.abs(dyLeft) * 0.4;
     if (!topEdgeCorrect || !sideEdgeCorrect) return null;
 
-    // warpToForm hedef sırası: [TL, TR, BL, BR]
+    // warpToForm hedef sırası ile birebir aynı: [TL, TR, BL, BR]
     return [topLeft, topRight, bottomLeft, circle];
   }
 
@@ -330,24 +340,29 @@ export class OpticalScanner {
     const scaleY = FORM_LAYOUT.outputHeight;
     const half = Math.max(4, Math.round(FORM_LAYOUT.sampleHalfMm * scaleX / FORM_LAYOUT.page.widthMm));
 
+    // ROI bug'ı düzeltildi: region.data yerine satır-sütun (ucharPtr) ile SADECE kutu içi pikseller okunur.
     const measure = (nx, ny) => {
       const px = Math.round(nx * scaleX);
       const py = Math.round(ny * scaleY);
       const size = half * 2;
       const x0 = Math.max(0, Math.min(gray.cols - size, px - half));
       const y0 = Math.max(0, Math.min(gray.rows - size, py - half));
-      const region = gray.roi(new cv.Rect(x0, y0, size, size));
-      try {
-        const mean = cv.mean(region)[0];
-        const pixels = region.data;
-        let dark = 0;
-        for (let i = 0; i < pixels.length; i++) {
-          if (pixels[i] < FORM_LAYOUT.darkPixelThreshold) dark++;
+      let sum = 0;
+      let dark = 0;
+      let total = 0;
+
+      for (let y = y0; y < y0 + size; y++) {
+        for (let x = x0; x < x0 + size; x++) {
+          const val = gray.ucharPtr(y, x)[0];
+          sum += val;
+          if (val < FORM_LAYOUT.darkPixelThreshold) dark++;
+          total++;
         }
-        return { mean, darkRatio: dark / pixels.length };
-      } finally {
-        region.delete();
       }
+      return {
+        mean: total ? sum / total : 255,
+        darkRatio: total ? dark / total : 0
+      };
     };
 
     try {
@@ -390,11 +405,12 @@ export class OpticalScanner {
     const direct = metrics.filter(baseFilled).map(m => m.index);
     if (direct.length > 0) return direct;
 
+    // Aydınlatma/pozlama farklarında satır içi göreceli koyuluk farkına göre yedek seçim.
     const sorted = [...metrics].sort((a, b) => a.mean - b.mean);
     const darkest = sorted[0];
     const second = sorted[1];
     const medianMean = sorted[Math.floor(sorted.length / 2)].mean;
-    const minRatio = isDigitRow ? 0.18 : 0.16;
+    const minRatio = isDigitRow ? 0.16 : 0.14;
 
     if (
       darkest.darkRatio >= minRatio &&
